@@ -47,6 +47,18 @@ export default function CatalogUpdateDialog({
               with the template class list and current version.
             </p>
           )}
+          {!plan.needsDataSetup && plan.missingDataHeaders.length > 0 && (
+            <p>
+              Missing Data columns will be added: {plan.missingDataHeaders.join(", ")}.
+            </p>
+          )}
+          {plan.classNameUpdates.length > 0 && (
+            <p>
+              <strong>{plan.classNameUpdates.length}</strong> existing class
+              {plan.classNameUpdates.length === 1 ? " row will" : " rows will"} have
+              missing names filled in without adding duplicate keys.
+            </p>
+          )}
           {plan.newClasses.length > 0 && (
             <p>
               <strong>{plan.newClasses.length}</strong>{" "}

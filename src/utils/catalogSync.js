@@ -5,6 +5,12 @@ const normalizeText = (value) =>
     .toLowerCase();
 
 const normalizeHeader = (value) => normalizeText(value).replace(/[\s_-]/g, "");
+const normalizeDataHeader = (value) => {
+  const header = normalizeHeader(value);
+  if (["key", "code"].includes(header)) return "key";
+  if (["class", "name", "classname"].includes(header)) return "class";
+  return header;
+};
 
 export function getWeaponId(row) {
   const weaponName = normalizeText(row?.[0]);
@@ -25,13 +31,11 @@ function getClassEntries(dataRows) {
   if (keyIndex === -1 || nameIndex === -1) return [];
 
   const entries = [];
-  const seenKeys = new Set();
   dataRows.slice(1).forEach((row, index) => {
     const key = String(row[keyIndex] || "").trim().toUpperCase();
     const name = String(row[nameIndex] || "").trim();
-    if (/^[A-Z]$/.test(key) && name && !seenKeys.has(key)) {
+    if (/^[A-Z]$/.test(key)) {
       entries.push({ key, name, sourceRowNumber: index + 2 });
-      seenKeys.add(key);
     }
   });
   return entries;
@@ -165,7 +169,10 @@ export function createCatalogUpdatePlan({
     }
   });
 
-  const templateClasses = getClassEntries(templateData);
+  const templateClassesByKey = new Map(
+    getClassEntries(templateData).map((entry) => [entry.key, entry]),
+  );
+  const templateClasses = [...templateClassesByKey.values()];
   const needsDataSetup = !Array.isArray(currentData?.[0]);
   if (
     !needsDataSetup &&
@@ -176,8 +183,23 @@ export function createCatalogUpdatePlan({
       error: "The Data tab exists but is missing the expected Key and Class columns.",
     };
   }
-  const currentClassKeys = new Set(getClassEntries(currentData).map(({ key }) => key));
+  const currentClassEntries = getClassEntries(currentData);
+  const currentClassKeys = new Set(currentClassEntries.map(({ key }) => key));
   const newClasses = templateClasses.filter(({ key }) => !currentClassKeys.has(key));
+  const classNameUpdates = templateClasses.flatMap(({ key, name }) =>
+    currentClassEntries
+      .filter((entry) => entry.key === key && !entry.name && name)
+      .map((entry) => ({ key, name, rowNumber: entry.sourceRowNumber })),
+  );
+  const missingDataHeaders = needsDataSetup
+    ? []
+    : templateData[0].filter(
+        (header) =>
+          !currentData[0].some(
+            (currentHeader) =>
+              normalizeDataHeader(currentHeader) === normalizeDataHeader(header),
+          ),
+      );
   const missingClassColumns = [];
   templateHeaders.forEach((header, sourceColumnIndex) => {
     if (!/^(Collected|Upgraded|Count)_[A-Z]$/i.test(String(header || "").trim())) {
@@ -196,6 +218,8 @@ export function createCatalogUpdatePlan({
   const canApply =
     needsDataSetup ||
     newClasses.length > 0 ||
+    classNameUpdates.length > 0 ||
+    missingDataHeaders.length > 0 ||
     missingClassColumns.length > 0 ||
     newWeapons.length > 0 ||
     availabilityUpdates.length > 0 ||
@@ -208,7 +232,9 @@ export function createCatalogUpdatePlan({
     currentHeaderIndexes,
     templateHeaderIndexes,
     newClasses,
+    classNameUpdates,
     needsDataSetup,
+    missingDataHeaders,
     missingClassColumns,
     newWeapons,
     possibleStatChanges,
@@ -328,6 +354,10 @@ export function createCatalogUpdateRequests({
     ...currentStats[0],
     ...plan.missingClassColumns.map(({ header }) => header),
   ];
+  const targetDataHeaders = [
+    ...(plan.needsDataSetup ? templateData[0] : currentData[0]),
+    ...plan.missingDataHeaders,
+  ];
   const requests = [];
   const requiredColumnCount = targetHeaders.length;
   const requiredStatsRowCount = currentStats.length + plan.newWeapons.length;
@@ -371,6 +401,18 @@ export function createCatalogUpdateRequests({
         sheetId: targetDataSheet.sheetId,
         dimension: "ROWS",
         length: requiredDataRowCount - targetDataSheet.gridProperties.rowCount,
+      },
+    });
+  }
+  if (
+    !targetDataSheet.isNew &&
+    targetDataHeaders.length > targetDataSheet.gridProperties.columnCount
+  ) {
+    requests.push({
+      appendDimension: {
+        sheetId: targetDataSheet.sheetId,
+        dimension: "COLUMNS",
+        length: targetDataHeaders.length - targetDataSheet.gridProperties.columnCount,
       },
     });
   }
@@ -514,15 +556,65 @@ export function createCatalogUpdateRequests({
         },
       });
     });
-  } else if (plan.newClasses.length > 0) {
+  } else {
     const templateDataHeaderIndexes = new Map(
-      templateData[0].map((header, index) => [normalizeHeader(header), index]),
+      templateData[0].map((header, index) => [normalizeDataHeader(header), index]),
     );
+
+    if (plan.missingDataHeaders.length > 0) {
+      const rows = Array.from(
+        { length: Math.max(currentData.length, 2) },
+        (_, rowIndex) => ({
+          values: plan.missingDataHeaders.map((header) => {
+            const canonicalHeader = normalizeDataHeader(header);
+            const sourceColumnIndex = templateDataHeaderIndexes.get(canonicalHeader);
+            const sourceCell =
+              sourceColumnIndex === undefined
+                ? {}
+                : getGridCell(dataGridRows, rowIndex === 0 ? 0 : 1, sourceColumnIndex);
+            const value =
+              rowIndex === 0
+                ? header
+                : rowIndex === 1 && canonicalHeader === "version"
+                  ? plan.newVersion
+                  : undefined;
+            return makeCellData(header, value, sourceCell);
+          }),
+        }),
+      );
+      requests.push({
+        updateCells: {
+          start: {
+            sheetId: targetDataSheet.sheetId,
+            rowIndex: 0,
+            columnIndex: currentData[0].length,
+          },
+          rows,
+          fields: "userEnteredValue,userEnteredFormat,dataValidation",
+        },
+      });
+    }
+
+    const classColumnIndex = getHeaderIndex(currentData[0], ["class", "name"]);
+    plan.classNameUpdates.forEach(({ name, rowNumber }) => {
+      requests.push({
+        updateCells: {
+          start: {
+            sheetId: targetDataSheet.sheetId,
+            rowIndex: rowNumber - 1,
+            columnIndex: classColumnIndex,
+          },
+          rows: [{ values: [{ userEnteredValue: { stringValue: name } }] }],
+          fields: "userEnteredValue",
+        },
+      });
+    });
+
     const rows = plan.newClasses.map(({ sourceRowNumber }) => {
       const sourceValues = templateData[sourceRowNumber - 1] || [];
       return {
-        values: currentData[0].map((header) => {
-          const normalizedHeader = normalizeHeader(header);
+        values: targetDataHeaders.map((header) => {
+          const normalizedHeader = normalizeDataHeader(header);
           const sourceColumnIndex = templateDataHeaderIndexes.get(normalizedHeader);
           const sourceCell =
             sourceColumnIndex === undefined
@@ -534,7 +626,7 @@ export function createCatalogUpdateRequests({
         }),
       };
     });
-    requests.push({
+    if (rows.length > 0) requests.push({
       updateCells: {
         start: {
           sheetId: targetDataSheet.sheetId,
@@ -547,8 +639,15 @@ export function createCatalogUpdateRequests({
     });
   }
 
-  if (!plan.needsDataSetup && plan.newVersion && plan.currentVersion !== plan.newVersion) {
-    const versionColumnIndex = getHeaderIndex(currentData[0], ["version"]);
+  if (
+    !plan.needsDataSetup &&
+    plan.newVersion &&
+    plan.currentVersion !== plan.newVersion &&
+    !plan.missingDataHeaders.some(
+      (header) => normalizeDataHeader(header) === "version",
+    )
+  ) {
+    const versionColumnIndex = getHeaderIndex(targetDataHeaders, ["version"]);
     if (versionColumnIndex !== -1) {
       requests.push({
         updateCells: {

@@ -232,3 +232,66 @@ test("unrecognized non-empty Data tabs block updates", () => {
 
   assert.match(plan.error, /missing the expected Key and Class columns/);
 });
+
+test("Key/Name Data tabs repair blank class rows and add Version without duplicating keys", () => {
+  const personalData = [
+    ["Key", "Name"],
+    ["V", "Veteran"],
+    ["N", ""],
+    ["N", ""],
+  ];
+  const currentStatsWithNoChanges = [
+    templateStats[0],
+    templateStats[1],
+    templateStats[2],
+  ];
+  const templateDataWithNewClass = [
+    ["Key", "Class", "Version"],
+    ["V", "Veteran", "2026.12.07"],
+    ["N", "Novitiate", ""],
+  ];
+  const plan = createCatalogUpdatePlan({
+    currentStats: currentStatsWithNoChanges,
+    templateStats: currentStatsWithNoChanges,
+    currentData: personalData,
+    templateData: templateDataWithNewClass,
+  });
+
+  assert.deepEqual(plan.newClasses, []);
+  assert.deepEqual(plan.missingDataHeaders, ["Version"]);
+  assert.deepEqual(plan.classNameUpdates, [
+    { key: "N", name: "Novitiate", rowNumber: 3 },
+    { key: "N", name: "Novitiate", rowNumber: 4 },
+  ]);
+
+  const requests = createCatalogUpdateRequests({
+    plan,
+    currentStats: currentStatsWithNoChanges,
+    templateStats: currentStatsWithNoChanges,
+    currentData: personalData,
+    templateData: templateDataWithNewClass,
+    templateGrid,
+    targetStatsSheet: {
+      sheetId: 10,
+      gridProperties: { rowCount: 100, columnCount: 11 },
+    },
+    targetDataSheet: {
+      sheetId: 11,
+      gridProperties: { rowCount: 100, columnCount: 2 },
+    },
+  });
+  const dataHeaderAndVersionRequest = requests.find(
+    (request) => request.updateCells?.start.columnIndex === 2,
+  );
+
+  assert.equal(dataHeaderAndVersionRequest.updateCells.rows[0].values[0].userEnteredValue.stringValue, "Version");
+  assert.equal(dataHeaderAndVersionRequest.updateCells.rows[1].values[0].userEnteredValue.stringValue, "2026.12.07");
+  assert.equal(
+    requests.filter((request) => request.updateCells?.start.columnIndex === 0 && request.updateCells.start.sheetId === 11).length,
+    0,
+  );
+  assert.equal(
+    requests.filter((request) => request.updateCells?.start.columnIndex === 1 && [2, 3].includes(request.updateCells.start.rowIndex)).length,
+    2,
+  );
+});
