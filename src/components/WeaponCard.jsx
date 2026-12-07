@@ -1,5 +1,4 @@
 import React from "react";
-import classMap from "../utils/classMap";
 
 export default function WeaponCard({
   weapon,
@@ -24,26 +23,6 @@ export default function WeaponCard({
 
       <h3>{weapon.weaponName}</h3>
       <span className="dump-stat">Dump: {weapon.dumpStat}</span>
-
-      {/* Curio class chips are temporarily hidden until the logic is revisited. */}
-      {/*
-      {weapon.itemType === "Curio" && (
-        <div className="curio-chips">
-          {Object.keys(classMap).map((key) => {
-            const present = (weapon.rawOptimalString || "").includes(key);
-            return (
-              <span
-                key={key}
-                className={`curio-chip ${present ? "present" : ""} ${activeClass === key ? "active" : ""}`}
-                title={classMap[key]}
-              >
-                {key}
-              </span>
-            );
-          })}
-        </div>
-      )}
-      */}
 
       <div className="card-controls">
         <button

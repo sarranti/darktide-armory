@@ -47,6 +47,11 @@ const AboutPage = () => (
             </li>
           </ul>
         </li>
+        <li>
+          The <code>Data</code> tab's <code>Key</code> and <code>Class</code>
+          columns provide the class list. Keep those headers and add one class
+          per row. Without a valid Data tab, the built-in class list is used.
+        </li>
       </ol>
     </div>
         <div className="about-donation">

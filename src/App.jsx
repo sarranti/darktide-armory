@@ -2,13 +2,21 @@ import React, { useMemo, useState } from "react";
 import { useGoogleSheets } from "./useGoogleSheets";
 import AboutPage from "./components/AboutPage";
 import AppHeader from "./components/AppHeader";
+import CatalogUpdateDialog from "./components/CatalogUpdateDialog";
 import ClassTabs from "./components/ClassTabs";
 import GroupedView from "./components/GroupedView";
 import OptimalView from "./components/OptimalView";
 import AllWeaponsView from "./components/AllWeaponsView";
 import WeaponCard from "./components/WeaponCard";
 import { isOptimalValue, toggleOptimalValue } from "./utils/optimalUtils";
-import classMap from "./utils/classMap";
+import defaultClassMap, { parseClassMap } from "./utils/classMap";
+import {
+  catalogVersionsMatch,
+  createCatalogUpdatePlan,
+  createCatalogUpdateRequests,
+} from "./utils/catalogSync";
+
+const TEMPLATE_SPREADSHEET_ID = "1PesYeGrPRfMkwJP-Qwes2IR_vOaVpvtYUIR3VGi58tY";
 
 const getExcelColumnName = (colIndex) => {
   let columnName = "";
@@ -19,14 +27,23 @@ const getExcelColumnName = (colIndex) => {
   return columnName;
 };
 
+const getSheetProperties = (response, title) =>
+  response.result.sheets?.find(
+    ({ properties }) => properties.title.toLowerCase() === title.toLowerCase(),
+  )?.properties;
+
 export default function App() {
   const { isAuthenticated, login, tokenExpiry, silentRefresh } =
     useGoogleSheets();
   const [sheetId, setSheetId] = useState(
     localStorage.getItem("darktide_sheet_id") || "",
   );
+  const [classMap, setClassMap] = useState(defaultClassMap);
   const [rawRows, setRawRows] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isApplyingCatalogUpdate, setIsApplyingCatalogUpdate] = useState(false);
+  const [pendingCatalogUpdate, setPendingCatalogUpdate] = useState(null);
+  const [catalogUpdateError, setCatalogUpdateError] = useState("");
   const [activeClass, setActiveClass] = useState("V");
   const [viewMode, setViewMode] = useState("about");
   const [selectedWeaponId, setSelectedWeaponId] = useState(null);
@@ -34,6 +51,8 @@ export default function App() {
   const handleSheetInput = (inputValue) => {
     const sheetIdMatch = inputValue.match(/\/d\/([a-zA-Z0-9-_]+)/);
     setSheetId(sheetIdMatch ? sheetIdMatch[1] : inputValue.trim());
+    setPendingCatalogUpdate(null);
+    setCatalogUpdateError("");
   };
 
   const ensureAuth = async () => {
@@ -49,25 +68,187 @@ export default function App() {
     }
   };
 
-  const fetchWeapons = async () => {
-    if (!sheetId) return alert("Please enter your Spreadsheet ID");
+  const fetchWeapons = async (checkCatalog = true) => {
+    if (!sheetId) {
+      alert("Please enter your Spreadsheet ID");
+      return false;
+    }
     await ensureAuth();
+    if (checkCatalog) {
+      setPendingCatalogUpdate(null);
+      setCatalogUpdateError("");
+    }
 
     setIsLoading(true);
     try {
       localStorage.setItem("darktide_sheet_id", sheetId);
-      const response = await window.gapi.client.sheets.spreadsheets.values.get({
-        spreadsheetId: sheetId,
-        range: "Stats!A:ZZ",
-      });
-      if (response.result.values) {
-        setRawRows(response.result.values);
+      const [statsResponse, dataResponse] = await Promise.all([
+        window.gapi.client.sheets.spreadsheets.values.get({
+          spreadsheetId: sheetId,
+          range: "Stats!A:ZZ",
+        }),
+        window.gapi.client.sheets.spreadsheets.values
+          .get({ spreadsheetId: sheetId, range: "Data!A:C" })
+          .catch(() => null),
+      ]);
+      const statsRows = statsResponse.result.values || [];
+      const dataRows = dataResponse?.result?.values || [];
+      const nextClassMap = parseClassMap(dataRows) || defaultClassMap;
+      setRawRows(statsRows);
+      setClassMap(nextClassMap);
+      setActiveClass((currentClass) =>
+        Object.hasOwn(nextClassMap, currentClass)
+          ? currentClass
+          : Object.keys(nextClassMap)[0] || "",
+      );
+
+      if (checkCatalog) {
+        try {
+          const templateDataResponse =
+            await window.gapi.client.sheets.spreadsheets.values.get({
+              spreadsheetId: TEMPLATE_SPREADSHEET_ID,
+              range: "Data!A:C",
+            });
+          const templateDataRows = templateDataResponse.result.values || [];
+
+          if (catalogVersionsMatch(dataRows, templateDataRows)) {
+            setCatalogUpdateError("");
+            setPendingCatalogUpdate(null);
+          } else {
+            const templateStatsResponse =
+              await window.gapi.client.sheets.spreadsheets.values.get({
+                spreadsheetId: TEMPLATE_SPREADSHEET_ID,
+                range: "Stats!A:ZZ",
+              });
+            const plan = createCatalogUpdatePlan({
+              currentStats: statsRows,
+              templateStats: templateStatsResponse.result.values || [],
+              currentData: dataRows,
+              templateData: templateDataRows,
+            });
+
+            setCatalogUpdateError(plan.error || "");
+            setPendingCatalogUpdate(
+              plan.hasChanges ? { plan, targetSheetId: sheetId } : null,
+            );
+          }
+        } catch (error) {
+          console.error("Catalog update check failed:", error);
+          setCatalogUpdateError(
+            "Your sheet loaded, but the template could not be checked for updates.",
+          );
+          setPendingCatalogUpdate(null);
+        }
       }
+      return true;
     } catch (err) {
       console.error(err);
       alert("Failed to load sheet.");
+      return false;
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const applyCatalogUpdate = async () => {
+    if (!pendingCatalogUpdate) return;
+    if (pendingCatalogUpdate.targetSheetId !== sheetId) {
+      setPendingCatalogUpdate(null);
+      return;
+    }
+
+    setIsApplyingCatalogUpdate(true);
+    try {
+      await ensureAuth();
+      const [
+        currentStatsResponse,
+        currentDataResponse,
+        templateStatsResponse,
+        templateDataResponse,
+        templateGridResponse,
+        targetMetadataResponse,
+      ] = await Promise.all([
+        window.gapi.client.sheets.spreadsheets.values.get({
+          spreadsheetId: sheetId,
+          range: "Stats!A:ZZ",
+        }),
+        window.gapi.client.sheets.spreadsheets.values
+          .get({ spreadsheetId: sheetId, range: "Data!A:C" })
+          .catch(() => null),
+        window.gapi.client.sheets.spreadsheets.values.get({
+          spreadsheetId: TEMPLATE_SPREADSHEET_ID,
+          range: "Stats!A:ZZ",
+        }),
+        window.gapi.client.sheets.spreadsheets.values.get({
+          spreadsheetId: TEMPLATE_SPREADSHEET_ID,
+          range: "Data!A:C",
+        }),
+        window.gapi.client.sheets.spreadsheets.get({
+          spreadsheetId: TEMPLATE_SPREADSHEET_ID,
+          includeGridData: true,
+          ranges: ["Stats!A:ZZ", "Data!A:C"],
+          fields:
+            "sheets(properties(sheetId,title,gridProperties),data(rowData(values(userEnteredFormat,dataValidation)),rowMetadata(pixelSize),columnMetadata(pixelSize)))",
+        }),
+        window.gapi.client.sheets.spreadsheets.get({
+          spreadsheetId: sheetId,
+          fields: "sheets(properties(sheetId,title,gridProperties))",
+        }),
+      ]);
+
+      const currentStats = currentStatsResponse.result.values || [];
+      const currentData = currentDataResponse?.result?.values || [];
+      const templateStats = templateStatsResponse.result.values || [];
+      const templateData = templateDataResponse.result.values || [];
+      const plan = createCatalogUpdatePlan({
+        currentStats,
+        templateStats,
+        currentData,
+        templateData,
+      });
+      if (plan.error) throw new Error(plan.error);
+
+      const targetSheets = targetMetadataResponse.result.sheets || [];
+      let targetDataSheet = getSheetProperties(targetMetadataResponse, "Data");
+      if (!targetDataSheet) {
+        const nextSheetId =
+          Math.max(0, ...targetSheets.map(({ properties }) => properties.sheetId)) + 1;
+        targetDataSheet = {
+          sheetId: nextSheetId,
+          isNew: true,
+          gridProperties: {
+            rowCount: Math.max(100, templateData.length),
+            columnCount: Math.max(3, templateData[0]?.length || 0),
+          },
+        };
+      }
+
+      const requests = createCatalogUpdateRequests({
+        plan,
+        currentStats,
+        templateStats,
+        currentData,
+        templateData,
+        templateGrid: templateGridResponse,
+        targetStatsSheet: getSheetProperties(targetMetadataResponse, "Stats"),
+        targetDataSheet,
+      });
+
+      if (requests.length > 0) {
+        await window.gapi.client.sheets.spreadsheets.batchUpdate({
+          spreadsheetId: sheetId,
+          resource: { requests },
+        });
+      }
+
+      setPendingCatalogUpdate(null);
+      setCatalogUpdateError("");
+      await fetchWeapons(false);
+    } catch (error) {
+      console.error("Catalog update failed:", error);
+      alert(`Could not update your sheet: ${error.message || "Unknown error"}`);
+    } finally {
+      setIsApplyingCatalogUpdate(false);
     }
   };
 
@@ -122,7 +303,7 @@ export default function App() {
         colCountLetter: countIdx !== -1 ? getExcelColumnName(countIdx) : null,
       };
     });
-  }, [rawRows, activeClass]);
+  }, [rawRows, activeClass, classMap]);
 
   const displayedWeapons = useMemo(() => {
     return formattedWeapons.filter((weapon) =>
@@ -160,7 +341,7 @@ export default function App() {
           ],
         },
       });
-      fetchWeapons();
+      fetchWeapons(false);
     } catch (err) {
       console.error("Status update failed:", err);
     }
@@ -227,8 +408,7 @@ export default function App() {
   };
 
   const handleLoadData = async () => {
-    await fetchWeapons();
-    setViewMode("grouped");
+    if (await fetchWeapons()) setViewMode("grouped");
   };
 
   return (
@@ -240,6 +420,12 @@ export default function App() {
         handleSheetInput={handleSheetInput}
         onLoadData={handleLoadData}
       />
+
+      {catalogUpdateError && (
+        <p className="catalog-update-error" role="status">
+          {catalogUpdateError}
+        </p>
+      )}
 
       <nav className="main-nav">
         <button
@@ -319,6 +505,15 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {pendingCatalogUpdate && (
+        <CatalogUpdateDialog
+          plan={pendingCatalogUpdate.plan}
+          isApplying={isApplyingCatalogUpdate}
+          onApply={applyCatalogUpdate}
+          onDismiss={() => setPendingCatalogUpdate(null)}
+        />
+      )}
     </div>
   );
 }
