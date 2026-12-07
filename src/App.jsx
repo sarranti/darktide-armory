@@ -32,6 +32,17 @@ const getSheetProperties = (response, title) =>
     ({ properties }) => properties.title.toLowerCase() === title.toLowerCase(),
   )?.properties;
 
+const getOptionalSheetValues = async (spreadsheetId, range) => {
+  try {
+    return await window.gapi.client.sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range,
+    });
+  } catch {
+    return null;
+  }
+};
+
 export default function App() {
   const { isAuthenticated, login, tokenExpiry, silentRefresh } =
     useGoogleSheets();
@@ -87,9 +98,7 @@ export default function App() {
           spreadsheetId: sheetId,
           range: "Stats!A:ZZ",
         }),
-        window.gapi.client.sheets.spreadsheets.values
-          .get({ spreadsheetId: sheetId, range: "Data!A:C" })
-          .catch(() => null),
+        getOptionalSheetValues(sheetId, "Data!A:C"),
       ]);
       const statsRows = statsResponse.result.values || [];
       const dataRows = dataResponse?.result?.values || [];
@@ -143,7 +152,8 @@ export default function App() {
       return true;
     } catch (err) {
       console.error(err);
-      alert("Failed to load sheet.");
+      const message = err.result?.error?.message || err.message || "Unknown error";
+      alert(`Failed to load sheet: ${message}`);
       return false;
     } finally {
       setIsLoading(false);
@@ -172,9 +182,7 @@ export default function App() {
           spreadsheetId: sheetId,
           range: "Stats!A:ZZ",
         }),
-        window.gapi.client.sheets.spreadsheets.values
-          .get({ spreadsheetId: sheetId, range: "Data!A:C" })
-          .catch(() => null),
+        getOptionalSheetValues(sheetId, "Data!A:C"),
         window.gapi.client.sheets.spreadsheets.values.get({
           spreadsheetId: TEMPLATE_SPREADSHEET_ID,
           range: "Stats!A:ZZ",
