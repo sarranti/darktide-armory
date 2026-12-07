@@ -395,8 +395,8 @@ export function createCatalogUpdateRequests({
       updateCells: {
         start: {
           sheetId: targetStatsSheet.sheetId,
-          startRowIndex: 0,
-          startColumnIndex: currentStats[0].length,
+          rowIndex: 0,
+          columnIndex: currentStats[0].length,
         },
         rows,
         fields: "userEnteredValue,userEnteredFormat,dataValidation",
@@ -427,8 +427,8 @@ export function createCatalogUpdateRequests({
       updateCells: {
         start: {
           sheetId: targetStatsSheet.sheetId,
-          startRowIndex: rowNumber - 1,
-          startColumnIndex: availabilityColumnIndex,
+          rowIndex: rowNumber - 1,
+          columnIndex: availabilityColumnIndex,
         },
         rows: [{ values: [{ userEnteredValue: { stringValue: value } }] }],
         fields: "userEnteredValue",
@@ -451,8 +451,8 @@ export function createCatalogUpdateRequests({
       updateCells: {
         start: {
           sheetId: targetStatsSheet.sheetId,
-          startRowIndex: currentStats.length,
-          startColumnIndex: 0,
+          rowIndex: currentStats.length,
+          columnIndex: 0,
         },
         rows,
         fields: "userEnteredValue,userEnteredFormat,dataValidation",
@@ -492,8 +492,8 @@ export function createCatalogUpdateRequests({
       updateCells: {
         start: {
           sheetId: targetDataSheet.sheetId,
-          startRowIndex: 0,
-          startColumnIndex: 0,
+          rowIndex: 0,
+          columnIndex: 0,
         },
         rows: dataRows,
         fields: "userEnteredValue,userEnteredFormat,dataValidation",
@@ -538,8 +538,8 @@ export function createCatalogUpdateRequests({
       updateCells: {
         start: {
           sheetId: targetDataSheet.sheetId,
-          startRowIndex: currentData.length,
-          startColumnIndex: 0,
+          rowIndex: currentData.length,
+          columnIndex: 0,
         },
         rows,
         fields: "userEnteredValue,userEnteredFormat,dataValidation",
@@ -554,8 +554,8 @@ export function createCatalogUpdateRequests({
         updateCells: {
           start: {
             sheetId: targetDataSheet.sheetId,
-            startRowIndex: 1,
-            startColumnIndex: versionColumnIndex,
+            rowIndex: 1,
+            columnIndex: versionColumnIndex,
           },
           rows: [{ values: [{ userEnteredValue: { stringValue: plan.newVersion } }] }],
           fields: "userEnteredValue",

@@ -147,7 +147,7 @@ test("catalog plans add classes/weapons and preserve existing settings", () => {
     },
   });
   const newWeaponRequest = requests.find(
-    (request) => request.updateCells?.start.startRowIndex === currentStats.length,
+    (request) => request.updateCells?.start.rowIndex === currentStats.length,
   );
   const newWeaponCells = newWeaponRequest.updateCells.rows[0].values;
 
@@ -158,10 +158,18 @@ test("catalog plans add classes/weapons and preserve existing settings", () => {
   assert.ok(newWeaponCells[5].dataValidation);
 
   const existingStatusUpdate = requests.find(
-    (request) => request.updateCells?.start.startRowIndex === 1,
+    (request) => request.updateCells?.start.rowIndex === 1,
   );
-  assert.equal(existingStatusUpdate.updateCells.start.startColumnIndex, 3);
+  assert.equal(existingStatusUpdate.updateCells.start.columnIndex, 3);
   assert.equal(existingStatusUpdate.updateCells.fields, "userEnteredValue");
+  for (const request of requests) {
+    if (request.updateCells) {
+      assert.ok(Number.isInteger(request.updateCells.start.rowIndex));
+      assert.ok(Number.isInteger(request.updateCells.start.columnIndex));
+      assert.equal("startRowIndex" in request.updateCells.start, false);
+      assert.equal("startColumnIndex" in request.updateCells.start, false);
+    }
+  }
 });
 
 test("duplicate A+B keys block the entire update", () => {
@@ -207,7 +215,7 @@ test("missing Data tab is created and seeded from the template", () => {
   const dataRequest = requests.find(
     (request) => request.updateCells?.start.sheetId === 12,
   );
-  assert.equal(dataRequest.updateCells.start.startRowIndex, 0);
+  assert.equal(dataRequest.updateCells.start.rowIndex, 0);
   assert.equal(dataRequest.updateCells.rows[0].values[0].userEnteredValue.stringValue, "Key");
   assert.equal(dataRequest.updateCells.rows[1].values[0].userEnteredValue.stringValue, "V");
   assert.equal(dataRequest.updateCells.rows[1].values[2].userEnteredValue.stringValue, "1.1");

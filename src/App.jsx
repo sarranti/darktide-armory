@@ -254,7 +254,8 @@ export default function App() {
       await fetchWeapons(false);
     } catch (error) {
       console.error("Catalog update failed:", error);
-      alert(`Could not update your sheet: ${error.message || "Unknown error"}`);
+      const message = error.result?.error?.message || error.message || "Unknown error";
+      alert(`Could not update your sheet: ${message}`);
     } finally {
       setIsApplyingCatalogUpdate(false);
     }
